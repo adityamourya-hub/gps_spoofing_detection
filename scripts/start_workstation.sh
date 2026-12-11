@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Project 3 layout (tmux). Gazebo opens with PX4; QGroundControl and the dashboard are separate windows.
+# Terminal layout (tmux). Gazebo opens with PX4; QGroundControl and the dashboard are separate windows.
 #   px4      : PX4 SITL + Gazebo x500 (the pxh> shell lives here: try `commander status`)
 #   ros      : MicroXRCEAgent + spoof detector + injector + MQTT bridge (ATTACK=none|jump|ramp|drag)
 #   mission  : MAVSDK box flight over MAVLink

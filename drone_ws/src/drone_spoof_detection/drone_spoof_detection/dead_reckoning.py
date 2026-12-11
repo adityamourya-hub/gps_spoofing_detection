@@ -23,8 +23,8 @@ Plus an instant check: if the GPS position jumps by more than `jump_threshold_m`
 consecutive fixes relative to what its own velocity explains, flag at once (naive spoofers
 and receiver re-acquisition).
 
-Fundamental limit (say this in the interview)
----------------------------------------------
+Fundamental limit
+-----------------
 IMU-predicted error grows like 0.5 * sigma_acc * dt^2, and so does the position offset
 of a constant-acceleration "drag-off" attack. A spoofer that accelerates the fake position
 more gently than about k * sigma_acc is indistinguishable from IMU drift over ANY window.

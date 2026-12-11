@@ -1,4 +1,4 @@
-"""Project 3: PX4 SITL telemetry -> ROS 2 / MQTT, with IMU-dead-reckoning GPS-spoof detection.
+"""PX4 SITL telemetry -> ROS 2 / MQTT, with IMU-dead-reckoning GPS-spoof detection.
 
 Prerequisites (separate terminals):
     1) cd PX4-Autopilot && make px4_sitl gz_x500          # PX4 + Gazebo Harmonic quadcopter

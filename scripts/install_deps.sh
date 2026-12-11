@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Project 3 dependencies: PX4 SITL, Micro XRCE-DDS Agent, px4_msgs, MQTT, MAVSDK.
+# Dependencies: PX4 SITL, Micro XRCE-DDS Agent, px4_msgs, MQTT, MAVSDK.
 # PX4's setup script installs Gazebo Harmonic and the build toolchain. Takes a while.
 set -euo pipefail
 PX4_BRANCH=${PX4_BRANCH:-release/1.16}      # px4_msgs MUST match the firmware branch
