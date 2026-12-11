@@ -1,0 +1,39 @@
+# Spoof-detection stack parameters. Topic names: check `ros2 topic list | grep fmu` on your
+# PX4 version. Newer PX4 releases add a version suffix to some topics (e.g. vehicle_status_v1).
+
+spoof_detector:
+  ros__parameters:
+    gps_topic: /spoof/vehicle_gps_position     # launch overrides to the real topic when attack:=none
+    imu_topic: /fmu/out/sensor_combined
+    attitude_topic: /fmu/out/vehicle_attitude
+    window_s: 5.0            # re-anchor period while healthy
+    gps_pos_sigma_m: 0.5     # floor; receiver eph used when larger
+    gps_vel_sigma_ms: 0.1
+    accel_sigma_ms2: 0.10    # IMU error budget: bias + g * attitude error. Sets the detection floor.
+    k_sigma: 4.0             # alarm threshold on normalised residual
+    consecutive: 3           # debounce: 3 GPS fixes in a row (~0.3 s at 10 Hz)
+    jump_threshold_m: 10.0
+    min_fix_type: 3
+    status_rate_hz: 5.0
+
+gps_spoof_injector:
+  ros__parameters:
+    input_topic: /fmu/out/vehicle_gps_position
+    output_topic: /spoof/vehicle_gps_position
+    profile: drag            # none | jump | ramp | drag   (launch arg attack:= overrides)
+    start_after_s: 60.0
+    direction_deg: 90.0
+    jump_m: 50.0
+    ramp_speed_ms: 2.0
+    drag_accel_ms2: 1.0
+    spoof_velocity: true
+
+mqtt_telemetry_bridge:
+  ros__parameters:
+    vehicle_id: x500_01
+    mqtt_host: localhost
+    mqtt_port: 1883
+    telemetry_rate_hz: 2.0
+    local_position_topic: /fmu/out/vehicle_local_position
+    gps_topic: /fmu/out/vehicle_gps_position
+    status_topic: /fmu/out/vehicle_status
