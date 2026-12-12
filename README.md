@@ -4,7 +4,47 @@ A ground-station side project for detecting GPS spoofing on a drone: PX4 SITL fl
 
 **Stack:** PX4 SITL · Gazebo (x500) · ROS 2 Jazzy · Micro XRCE-DDS · MAVLink · MQTT · Python.
 
-![Workstation screen](docs/screen_layout.png)
+## Demo: the detector catching attacks
+
+![Drag-off attack being detected](docs/demo/drag_attack.gif)
+
+Everything in this section comes from running `demo/spoof_sim.py` on 2026-12-12. It is an
+**offline Python simulation, not PX4 SITL**. The detector (`SpoofDetector`, tuned as in
+`config/detector.yaml`) and the attack profiles (`attacks.py`, with the injector's defaults)
+are the repo's own code. The flight is the 40 m box that `mission.py` flies, here with a
+synthetic 200 Hz IMU (bias + noise) and 10 Hz GPS, the same error model as `test/test_detector.py`.
+
+In the animation the spoofer starts dragging the GPS position east at 1 m/s² at t = 60 s.
+The IMU feels no such acceleration, so the alarm fires at t = 61.0 s, when the fake offset is
+only 0.5 m. The red path then keeps drifting away from the real one.
+
+**All four injector profiles.** Top: true path vs. what GPS reported. Bottom: the normalised
+residual *z* against the k = 4 threshold. With no attack, *z* stays below 2 for the whole
+101 s flight (no false alarm). Jump, ramp and drag attacks are flagged 0.0 s, 0.2 s and 1.0 s
+after they begin.
+
+![Attack overview](docs/demo/attacks_overview.png)
+
+**The documented limit, measured.** Drag-off attacks gentler than k·σ_acc = 0.4 m/s² look like
+IMU drift and were *not* detected in the remaining 41 s of flight. Stronger ones are caught
+within about 1 s.
+
+![Drag sweep](docs/demo/drag_sweep.png)
+
+<details><summary>Unit tests + console output of the run</summary>
+
+![Run log](docs/demo/run_log.png)
+
+</details>
+
+Reproduce with `pip install numpy matplotlib pillow && python3 demo/spoof_sim.py`.
+
+<!-- SITL slot: add a screen recording of scripts/start_workstation.sh (PX4 SITL + Gazebo x500 +
+     ground_station/dashboard.html showing the SPOOFED banner) as docs/demo/sitl_run.gif here. -->
+
+The picture below is a drawn **illustration** of the intended workstation layout, not a screenshot:
+
+![Workstation screen (illustration)](docs/screen_layout.png)
 
 ## The core idea
 
