@@ -1,10 +1,5 @@
 # Drone Telemetry & GPS-Spoofing Detection
 
-<!-- portfolio-context -->
-**Research track — Verification.** Offline sensor-integrity evaluation using independent motion measurements. [Research index](https://github.com/adityamourya-hub).
-<!-- /portfolio-context -->
-
-
 A ground-station side project for detecting GPS spoofing on a drone: PX4 SITL flies a simulated quadcopter, telemetry flows into ROS 2, and a detector compares GPS motion against IMU dead reckoning — because a spoofer can fake the position report, but it can't fake what the accelerometer felt.
 
 **Stack:** PX4 SITL · Gazebo (x500) · ROS 2 Jazzy · Micro XRCE-DDS · MAVLink · MQTT · Python.
