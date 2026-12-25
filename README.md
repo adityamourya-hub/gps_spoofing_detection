@@ -1,178 +1,87 @@
-# Drone Telemetry & GPS-Spoofing Detection
+# gps_spoofing_detection
 
-A ground-station side project for detecting GPS spoofing on a drone: PX4 SITL flies a simulated quadcopter, telemetry flows into ROS 2, and a detector compares GPS motion against IMU dead reckoning — because a spoofer can fake the position report, but it can't fake what the accelerometer felt.
+A GPS consistency monitor for PX4 vehicles. It integrates IMU acceleration from a recent GPS fix and raises a latched alarm when subsequent fixes depart from that prediction by more than the expected error. The repository includes the detector, a ROS 2 node for PX4 topics, a repeatable attack injector for simulation and an MQTT status bridge.
 
-**Stack:** PX4 SITL · Gazebo (x500) · ROS 2 Jazzy · Micro XRCE-DDS · MAVLink · MQTT · Python.
+Status: the detector core is tested on synthetic flights. The PX4 SITL pipeline is provided, but no recorded SITL results are included, and the detector has not been evaluated on flight data or a real receiver.
 
-## Demo: the detector catching attacks
+## Method
 
-![Drag-off attack being detected](docs/demo/drag_attack.gif)
+At a trusted fix the detector stores position and velocity, then propagates them with NED acceleration (attitude-rotated, gravity removed). At each new fix, `dt` seconds after the anchor, it compares horizontal residuals with their expected spread:
 
-Everything in this section comes from running `demo/spoof_sim.py` on 2026-12-12. It is an
-**offline Python simulation, not PX4 SITL**. The detector (`SpoofDetector`, tuned as in
-`config/detector.yaml`) and the attack profiles (`attacks.py`, with the injector's defaults)
-are the repo's own code. The flight is the 40 m box that `mission.py` flies, here with a
-synthetic 200 Hz IMU (bias + noise) and 10 Hz GPS, the same error model as `test/test_detector.py`.
+    sigma_p = sqrt(2 * s_pos^2 + (0.5 * s_acc * dt^2)^2)
+    sigma_v = sqrt(2 * s_vel^2 + (s_acc * dt)^2)
+    z = max(|dp| / sigma_p, |dv| / sigma_v)
 
-In the animation the spoofer starts dragging the GPS position east at 1 m/s² at t = 60 s.
-The IMU feels no such acceleration, so the alarm fires at t = 61.0 s, when the fake offset is
-only 0.5 m. The red path then keeps drifting away from the real one.
-
-**All four injector profiles.** Top: true path vs. what GPS reported. Bottom: the normalised
-residual *z* against the k = 4 threshold. With no attack, *z* stays below 2 for the whole
-101 s flight (no false alarm). Jump, ramp and drag attacks are flagged 0.0 s, 0.2 s and 1.0 s
-after they begin.
-
-![Attack overview](docs/demo/attacks_overview.png)
-
-**The documented limit, measured.** Drag-off attacks gentler than k·σ_acc = 0.4 m/s² look like
-IMU drift and were *not* detected in the remaining 41 s of flight. Stronger ones are caught
-within about 1 s.
-
-![Drag sweep](docs/demo/drag_sweep.png)
-
-<details><summary>Unit tests + console output of the run</summary>
-
-![Run log](docs/demo/run_log.png)
-
-</details>
-
-Reproduce with `pip install numpy matplotlib pillow && python3 demo/spoof_sim.py`.
-
-<!-- SITL slot: add a screen recording of scripts/start_workstation.sh (PX4 SITL + Gazebo x500 +
-     ground_station/dashboard.html showing the SPOOFED banner) as docs/demo/sitl_run.gif here. -->
-
-The picture below is a drawn **illustration** of the intended workstation layout, not a screenshot:
-
-![Workstation screen (illustration)](docs/screen_layout.png)
-
-## The core idea
-
-Integrate the IMU from a trusted GPS fix, and flag the GPS when it reports a position further from that prediction than IMU error can explain. When they disagree, you raise an alarm — debounced, and requiring operator acknowledgement, because a flag is a **detection signal, not proof**: multipath, receiver glitches or a badly tuned error budget can also trigger it.
-
-```
-PX4 SITL (flight stack) <──> Gazebo (x500 physics: IMU, GPS, baro)
-   │  MAVLink (UDP 14550/14540) ──> QGroundControl, mission.py (commands + telemetry)
-   │  uXRCE-DDS (UDP 8888) ──> MicroXRCEAgent ──> ROS 2 topics /fmu/out/*
-   v
-sensor_combined (IMU 200 Hz) + vehicle_attitude ──┐
-vehicle_gps_position ──> [spoof injector] ────────┼──> spoof_detector: GPS motion vs IMU dead reckoning
-                                                  │        │
-                                                  │        v  OK / SUSPECT / SPOOFED (+ z, residuals)
-                                                  └──> mqtt_telemetry_bridge ──> Mosquitto ──> dashboard / cloud
-```
-
-![Pipeline](docs/pipeline.png)
-
-## Repository layout
-
-```
-├── README.md
-├── INTERVIEW_QA.md               ← detector maths, physical limits, design rationale
-├── docs/                         ← screen layout, pipeline, detector results
-├── scripts/
-│   ├── install_deps.sh           ← PX4, XRCE agent, px4_msgs, MQTT, MAVSDK
-│   └── start_workstation.sh      ← tmux: px4 | ground | ros | mission (ATTACK=drag ...)
-├── ground_station/
-│   ├── mosquitto.conf            ← 1883 (MQTT) + 9001 (WebSockets)
-│   └── dashboard.html            ← browser view of the MQTT feed
-└── drone_ws/src/drone_spoof_detection/
-    ├── drone_spoof_detection/dead_reckoning.py      ← detector core (ROS-free)
-    ├── drone_spoof_detection/geo.py                 ← lat/lon → metres, quaternions, gravity
-    ├── drone_spoof_detection/spoof_detector_node.py ← ROS 2 wrapper (px4_msgs, best-effort QoS)
-    ├── drone_spoof_detection/attacks.py             ← jump / ramp / drag profiles
-    ├── drone_spoof_detection/gps_spoof_injector.py  ← replays GPS with an attack (shadow mode)
-    ├── drone_spoof_detection/mqtt_telemetry_bridge.py
-    ├── drone_spoof_detection/mission.py             ← MAVSDK box flight (MAVLink)
-    ├── config/detector.yaml · launch/spoof_detection.launch.py
-    └── test/test_detector.py                        ← 20 tests
-```
-
-## Getting started
-
-### Install
-
-```bash
-bash scripts/install_deps.sh    # PX4-Autopilot (SITL), XRCE agent, px4_msgs, Mosquitto, MAVSDK
-```
-
-PX4's first build takes a while. `px4_msgs` must match the PX4 firmware version — check out the matching `release/x.y` branch of both.
-
-### Fly first, then add the detector
-
-```bash
-# 1. PX4 SITL + Gazebo quadcopter
-cd ~/PX4-Autopilot && make px4_sitl gz_x500
-pxh> commander takeoff        # PX4 shell; then: commander land
-
-# 2. Bridge PX4 topics into ROS 2
-MicroXRCEAgent udp4 -p 8888
-ros2 topic list | grep fmu    # /fmu/out/sensor_combined, /fmu/out/vehicle_gps_position, ...
-ros2 topic hz /fmu/out/sensor_combined
-
-# 3. Clean flight — detector should stay OK
-ros2 launch drone_spoof_detection spoof_detection.launch.py attack:=none
-ros2 run drone_spoof_detection mission --laps 3     # MAVLink box flight
-ros2 topic echo /spoof_detector/status --field data
-```
-
-QGroundControl connects automatically over UDP 14550.
-
-### Inject an attack
-
-```bash
-ATTACK=drag bash scripts/start_workstation.sh   # or:
-ros2 launch drone_spoof_detection spoof_detection.launch.py attack:=drag
-```
-
-Attack profiles (`jump`, `ramp`, `drag`) start 60 s after the first GPS fix, replayed through a shadow-mode injector so the flight itself is unaffected. You'll see `status OK -> SPOOFED`, the dashboard banner turn red, and an alert on MQTT.
-
-```bash
-mosquitto -c ground_station/mosquitto.conf -v
-mosquitto_sub -t 'drones/#' -v       # status (retained), telemetry, spoof, alerts
-xdg-open ground_station/dashboard.html
-
-# Acknowledge and repeat with other attacks
-ros2 service call /spoof_detector/reset std_srvs/srv/Trigger
-```
-
-## Results (synthetic test flights)
-
-| Attack | Detection latency |
+| State | Condition |
 |---|---|
-| Jump 40–50 m | first spoofed GPS fix |
-| Ramp 2 m/s (position + velocity) | ~0.2 s |
-| Drag-off 1.0 m/s² | ~0.9 s |
-| Drag-off ≤ 0.4 m/s² | **not detected** — inside the IMU error budget |
+| OK | `z <= 4`. Re-anchors every 5 s |
+| SUSPECT | `z > 4` |
+| SPOOFED | `z > 4` for three consecutive fixes, or a step of more than 10 m that the reported velocity does not explain. Latched until reset |
 
-That last row is the honest part: slow drag-offs hide inside normal IMU drift. These are synthetic numbers — measure again in SITL for real figures. Plot: [`docs/detector_results.png`](docs/detector_results.png).
+Defaults are `s_pos` 0.5 m (the receiver's `eph` if larger), `s_vel` 0.1 m/s and `s_acc` 0.1 m/s^2. They are set in [`detector.yaml`](drone_ws/src/drone_spoof_detection/config/detector.yaml).
 
-## Testing
+The detection floor follows from the model. Both the prediction error and a constant-acceleration drag-off grow with `dt^2`, so an attack slower than roughly `k * s_acc` = 0.4 m/s^2 is indistinguishable from accelerometer error. `s_acc` includes attitude error: half a degree of tilt already contributes 0.09 m/s^2.
 
-```bash
-cd drone_ws/src/drone_spoof_detection && python3 -m pytest -q test/   # 20 tests, no PX4 needed
-```
+Re-anchoring is a tradeoff. It bounds IMU drift, but an attack that stays under the threshold becomes part of the next anchor.
 
-The tests cover synthetic flights: no false alarms in 5 × 10 min of clean flight, every attack profile detected, plus one test that deliberately documents the case the detector *cannot* catch. In SITL: run `attack:=none` box missions to count false alarms, then each attack profile with fixed timing to record detection latency, and kill the MQTT bridge to verify the dashboard shows `offline` (Last Will) and alerts arrive at QoS 1.
+## Results on synthetic flights
 
-## Things that bit me
+    pip install numpy matplotlib pillow
+    python3 demo/spoof_sim.py
 
-| Symptom | Cause | Fix |
+A 101 s box flight with a 200 Hz IMU and 10 Hz GPS. The attack starts at 60 s.
+
+| Input | Time to alarm |
+|---|---|
+| No attack | No alarm, maximum z of 1.91 |
+| 50 m jump | First spoofed fix |
+| 2 m/s ramp | 0.2 s |
+| 1.0 m/s^2 drag-off | 1.0 s, 0.5 m offset |
+
+| Drag-off acceleration, five seeds each | Detected | Mean latency | Offset at alarm |
+|---|---|---|---|
+| 0.30 m/s^2 and below | 0 of 5 within 41 s | | |
+| 0.40 m/s^2 | 5 of 5 | 8.4 s | 14.1 m |
+| 0.60 m/s^2 | 5 of 5 | 1.7 s | 0.9 m |
+| 1.00 m/s^2 | 5 of 5 | 0.9 s | 0.4 m |
+
+![Drag-off sweep](docs/demo/drag_sweep.png)
+
+One clean flight does not establish a false-alarm rate.
+
+    cd drone_ws/src/drone_spoof_detection && python3 -m pytest -q test       # 20 tests
+
+## ROS 2 interface
+
+| Name | Type | Use |
 |---|---|---|
-| `/fmu/out/*` listed but callbacks never fire | QoS mismatch: PX4 publishes best-effort | Subscribe with BEST_EFFORT QoS |
-| Message type errors | px4_msgs branch doesn't match PX4 firmware | Match the `release/x.y` branch of both |
-| No `/fmu` topics at all | Agent not running or wrong port | `MicroXRCEAgent udp4 -p 8888`; check `uxrce_dds_client` in PX4 log |
-| Detector false-alarms on aggressive manoeuvres | `accel_sigma_ms2` error budget too small | Estimate it from logged clean flights |
-| Alarm "clears itself" during a long attack | Holdover error bound keeps growing | Latch the alarm until operator reset |
-| MAVSDK can't connect | Address format changed between versions | `udpin://0.0.0.0:14540` (new) vs `udp://:14540` (old) |
+| `/fmu/out/sensor_combined`, `/fmu/out/vehicle_attitude` | `px4_msgs` | IMU and attitude |
+| `/fmu/out/vehicle_gps_position` | `px4_msgs/SensorGps` | GPS, or the injector's copy during tests |
+| `/spoof_detector/status`, `/spoof_detector/alarm` | `String` (JSON), `Bool` | Output |
+| `/spoof_detector/reset` | `std_srvs/Trigger` | Operator acknowledgement |
 
-## Status
+PX4 timestamps are used throughout, so transport jitter does not enter the integration. Subscriptions are best effort to match PX4.
 
-Working in SITL: detector, attack injector, MQTT bridge with QoS/retained/Last-Will, dashboard, MAVSDK mission, launch + tmux workflow.
+The injector publishes a modified copy of the GPS topic. PX4's own estimator continues to use the true signal, so the simulated flight is unaffected.
 
-Next steps, roughly in order: close the loop (feed spoofed GPS into PX4's EKF2 and check failsafe behaviour), replace the max-z test with a chi-square on the full innovation, add CUSUM for slow drifts, and put TLS + credentials on MQTT.
+## Running in SITL
 
-## Docs
+Requires Ubuntu with ROS 2 Jazzy. The script clones and builds PX4.
 
-- [`INTERVIEW_QA.md`](INTERVIEW_QA.md) — detector maths, the physical detection limit, and the reasoning behind uXRCE-DDS vs MAVLink and the MQTT design
-- [`docs/`](docs/) — screen layout, pipeline diagram, detector results
+    bash scripts/install_deps.sh
+    ATTACK=drag bash scripts/start_workstation.sh        # none, jump, ramp or drag
+
+    ros2 topic echo /spoof_detector/status --field data
+    ros2 service call /spoof_detector/reset std_srvs/srv/Trigger
+
+`px4_msgs` must match the PX4 release. `ground_station/` holds a Mosquitto configuration and a browser dashboard for the MQTT bridge.
+
+## Limitations
+
+- Attacks below the acceleration floor are not detected. Lowering it requires a better IMU or an independent source such as visual odometry or signal-level checks.
+- Vertical residuals are ignored.
+- If spoofing is already active at the first fix, the anchor is wrong and only later inconsistency can be detected.
+- An IMU gap longer than 0.2 s while healthy discards the prediction, and the next fix becomes the anchor unchecked.
+- The monitor reports only. It does not switch navigation source or command the vehicle.
+
+The ROS package manifest declares Apache-2.0. No license file is included.
